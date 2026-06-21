@@ -1,0 +1,199 @@
+openapi: 3.0.3
+info:
+  title: CAMARA SIM Swap Mock API
+  description: >-
+    Mock/demo implementation of the CAMARA SIM Swap flow. All responses derive from in-repository
+    seeded data and are deterministic, with the sole exception of the opaque access-token string,
+    which is unique per issuance to support a real, enforceable 3600-second expiry. No external
+    telecom systems are contacted.
+  version: 2.0.0
+servers:
+  - url: /
+    description: Mock server (OAuth endpoints at root; SIM Swap at versioned path)
+paths:
+  /authorize:
+    post:
+      operationId: authorize
+      summary: Issue a deterministic authorization code for a phone number.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuthorizeRequest'
+      responses:
+        '200':
+          description: Authorization code issued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthorizeResponse'
+        '400':
+          $ref: '#/components/responses/InvalidArgument'
+        '422':
+          $ref: '#/components/responses/InvalidArgument'
+  /token:
+    post:
+      operationId: token
+      summary: Exchange an authorization code and client credentials for a Bearer access token.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/TokenForm'
+      responses:
+        '200':
+          description: Access token issued with real 3600-second expiry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '400':
+          $ref: '#/components/responses/InvalidArgument'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+  /sim-swap/v2/check:
+    post:
+      operationId: checkSimSwap
+      summary: Return whether a SIM swap occurred within the requested recency window.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CheckRequest'
+      responses:
+        '200':
+          description: Deterministic SIM swap decision from seeded data.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckResponse'
+        '400':
+          $ref: '#/components/responses/InvalidArgument'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/InvalidArgument'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  schemas:
+    AuthorizeRequest:
+      type: object
+      required: [phoneNumber]
+      properties:
+        phoneNumber:
+          type: string
+          description: Subscriber phone number in E.164 format.
+          example: '+12345550100'
+    AuthorizeResponse:
+      type: object
+      required: [authCode]
+      properties:
+        authCode:
+          type: string
+          description: Deterministic authorization code derived from the phone number.
+    TokenForm:
+      type: object
+      required: [grant_type, code, client_id, client_secret]
+      properties:
+        grant_type:
+          type: string
+          enum: [authorization_code]
+        code:
+          type: string
+          description: Authorization code obtained from /authorize.
+        client_id:
+          type: string
+        client_secret:
+          type: string
+    TokenResponse:
+      type: object
+      required: [access_token, token_type, expires_in]
+      properties:
+        access_token:
+          type: string
+          description: Opaque Bearer token, unique per issuance.
+        token_type:
+          type: string
+          enum: [Bearer]
+        expires_in:
+          type: integer
+          example: 3600
+    CheckRequest:
+      type: object
+      required: [phoneNumber]
+      properties:
+        phoneNumber:
+          type: string
+          description: Subscriber phone number in E.164 format.
+          example: '+12345550100'
+        maxAge:
+          type: integer
+          minimum: 0
+          nullable: true
+          description: >-
+            Recency window in hours. When omitted, the window is unbounded (a swap is reported if
+            one exists for the number).
+          example: 240
+    CheckResponse:
+      type: object
+      required: [swapped]
+      properties:
+        swapped:
+          type: boolean
+          description: True if a SIM swap occurred within the requested window.
+    ErrorResponse:
+      type: object
+      required: [status, code, message]
+      properties:
+        status:
+          type: integer
+          description: HTTP status code.
+        code:
+          type: string
+          description: CAMARA error code (UPPER_SNAKE_CASE).
+          example: NOT_FOUND
+        message:
+          type: string
+          description: Human-readable error description.
+  responses:
+    InvalidArgument:
+      description: Validation error (malformed phone number, bad maxAge, missing fields).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            status: 422
+            code: INVALID_ARGUMENT
+            message: maxAge must be an integer greater than or equal to 0.
+    Unauthenticated:
+      description: Missing, malformed, forged, or expired credentials/token.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            status: 401
+            code: UNAUTHENTICATED
+            message: The access token is missing, invalid, or expired.
+    NotFound:
+      description: Phone number is not present in the seeded dataset.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            status: 404
+            code: NOT_FOUND
+            message: The requested phone number was not found.
+
